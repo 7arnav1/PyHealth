@@ -315,6 +315,15 @@ class BaseDataset(ABC):
         config (dict): Configuration loaded from a YAML file.
         global_event_df (pl.LazyFrame): The global event data frame.
         dev (bool): Whether to enable dev mode (limit to 1000 patients).
+
+    Example:
+        >>> from pyhealth.datasets import MIMIC4EHRDataset
+        >>> from pyhealth.tasks import InHospitalMortalityMIMIC4
+        >>> dataset = MIMIC4EHRDataset(
+        ...     root="/path/to/mimic-iv/2.2",
+        ...     tables=["diagnoses_icd", "labevents"],
+        ... )
+        >>> sample_dataset = dataset.set_task(InHospitalMortalityMIMIC4())
     """
 
     def __init__(
@@ -379,7 +388,7 @@ class BaseDataset(ABC):
                 tmp/                                # Temporary files during processing
                 global_event_df.parquet/            # Cached global event dataframe
                 tasks/                              # Cached task-specific data
-                    {task_name}_{task_uuid}/        # Cached data for specific task based on task name, schema, and args
+                    {task_name}_{task_uuid}/        # Cached data for specific task based on task name, class, schema, and args
                         task_df.ld/                 # Intermediate task dataframe based on schema
                         samples_{proc_uuid}.ld/     # Final processed samples after applying processors
 
@@ -926,7 +935,7 @@ class BaseDataset(ABC):
         """Processes the base dataset to generate the task-specific sample dataset.
         The cache structure is as follows::
 
-            {task_name}_{task_uuid}/        # Cached data for specific task based on task name, schema, and args
+            {task_name}_{task_uuid}/        # Cached data for specific task based on task name, class, schema, and args
                 task_df.ld/                 # Intermediate task dataframe based on schema
                 samples_{proc_uuid}.ld/     # Final processed samples after applying processors
                     schema.pkl              # Saved SampleBuilder schema
@@ -961,14 +970,26 @@ class BaseDataset(ABC):
             f"Setting task {task.task_name} for {self.dataset_name} base dataset..."
         )
 
+        # The task cache key covers everything that determines the generated
+        # samples: the task class itself, the arguments it was constructed
+        # with (instance attributes), and its input/output schemas. Without
+        # the class in the key, two different task classes sharing a
+        # task_name and schemas would silently reuse each other's cache.
         task_params = json.dumps(
             {
                 **vars(task),
+                "task_class": (
+                    f"{task.__class__.__module__}.{task.__class__.__qualname__}"
+                ),
                 "input_schema": task.input_schema,
                 "output_schema": task.output_schema,
             },
             sort_keys=True,
             default=str,
+        )
+        logger.info(
+            "Task cache key is derived from the task class, its init "
+            f"arguments, and its schemas: {task_params}"
         )
 
         cache_dir = (

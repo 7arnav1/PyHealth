@@ -66,6 +66,35 @@ class MockTask2(BaseTask):
         return samples
 
 
+class MockTaskSameName(BaseTask):
+    """Same task_name and schemas as MockTask, but a different class.
+
+    Used to check that two distinct task classes do not share a cache just
+    because their name, attributes, and schemas happen to match.
+    """
+    task_name = "test_task"
+    input_schema = {"test_attribute": "raw"}
+    output_schema = {"test_label": "binary"}
+
+    def __init__(self, param=0):
+        self.param = param
+
+    def __call__(self, patient):
+        """Return mock samples based on patient data."""
+        patient_data = patient.data_source
+
+        samples = []
+        for row in patient_data.iter_rows(named=True):
+            sample = {
+                "test_attribute": row["test/test_attribute"],
+                "test_label": row["test/test_label"],
+                "patient_id": row["patient_id"],
+            }
+            samples.append(sample)
+
+        return samples
+
+
 class MockDataset(BaseDataset):
     """Mock dataset for testing purposes."""
 
@@ -142,7 +171,7 @@ class TestCachingFunctionality(BaseTestCase):
 
             # Ensure intermediate cache files are created in default location
             task_params = json.dumps(
-                {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 0},
+                {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 0, "task_class": f"{MockTask.__module__}.MockTask"},
                 sort_keys=True,
                 default=str
             )
@@ -178,7 +207,7 @@ class TestCachingFunctionality(BaseTestCase):
     def test_default_cache_dir_is_used(self):
         """When cache_dir is omitted, default cache dir should be used."""
         task_params = json.dumps(
-            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 0},
+            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 0, "task_class": f"{MockTask.__module__}.MockTask"},
             sort_keys=True,
             default=str
         )
@@ -214,13 +243,13 @@ class TestCachingFunctionality(BaseTestCase):
         self.assertNotEqual(sample_dataset1.path, sample_dataset2.path)
 
         task_params1 = json.dumps(
-            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 1},
+            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 1, "task_class": f"{MockTask.__module__}.MockTask"},
             sort_keys=True,
             default=str
         )
 
         task_params2 = json.dumps(
-            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 2},
+            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 2, "task_class": f"{MockTask.__module__}.MockTask"},
             sort_keys=True,
             default=str
         )
@@ -246,13 +275,13 @@ class TestCachingFunctionality(BaseTestCase):
         self.assertNotEqual(sample_dataset1.path, sample_dataset2.path)
 
         task_params1 = json.dumps(
-            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 0},
+            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "binary"}, "param": 0, "task_class": f"{MockTask.__module__}.MockTask"},
             sort_keys=True,
             default=str
         )
 
         task_params2 = json.dumps(
-            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "multiclass"}, "param": 0},
+            {"input_schema": {"test_attribute": "raw"}, "output_schema": {"test_label": "multiclass"}, "param": 0, "task_class": f"{MockTask2.__module__}.MockTask2"},
             sort_keys=True,
             default=str
         )
@@ -270,6 +299,29 @@ class TestCachingFunctionality(BaseTestCase):
 
         sample_dataset1.close()
         sample_dataset2.close()
+
+    def test_tasks_with_same_name_diff_classes_get_diff_caches(self):
+        """Two task classes with identical names, attributes, and schemas
+        must still get separate caches because the class differs."""
+        sample_dataset1 = self.dataset.set_task(MockTask())
+        sample_dataset2 = self.dataset.set_task(MockTaskSameName())
+
+        self.assertNotEqual(sample_dataset1.path, sample_dataset2.path)
+
+        sample_dataset1.close()
+        sample_dataset2.close()
+
+    def test_set_task_logs_cache_key_inputs(self):
+        """set_task should tell the user what the cache key is derived from."""
+        with self.assertLogs("pyhealth.datasets.base_dataset", level="INFO") as log:
+            sample_dataset = self.dataset.set_task(self.task)
+
+        self.assertTrue(
+            any("Task cache key is derived from" in msg for msg in log.output),
+            msg=f"Expected a cache key log message; got: {log.output}",
+        )
+
+        sample_dataset.close()
 
     def test_datasets_with_diff_roots_get_diff_caches(self):
         dataset1 = MockDataset(root=tempfile.TemporaryDirectory().name, cache_dir=self.temp_dir.name)
