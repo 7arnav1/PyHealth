@@ -184,6 +184,32 @@ PyHealth detects the existing cache and skips reprocessing. During
 development it is useful to set ``dev=True`` on the dataset, which limits
 processing to 1 000 patients so iterations are fast.
 
+How Task Caches Are Keyed
+--------------------------
+
+Each task gets its own cache directory under ``<dataset_cache>/tasks/``,
+named ``{task_name}_{uuid}``. The UUID is a hash of:
+
+- the task class (its module and qualified name)
+- the task's instance attributes (``vars(task)``), which normally hold the
+  arguments you passed to the constructor
+- ``input_schema`` and ``output_schema``
+
+Changing any of these gives the task a new cache directory, so two
+differently configured tasks (say ``MyTask(window_size=10)`` and
+``MyTask(window_size=20)``) never reuse each other's samples. ``set_task()``
+logs the exact cache key inputs at INFO level, so you can always see why a
+cache was or was not reused.
+
+Two things to keep in mind:
+
+- Only attributes stored on ``self`` in your task's ``__init__`` affect the
+  cache key. If a constructor argument changes the samples your task
+  produces, make sure it is assigned to an instance attribute.
+- Editing the body of ``__call__`` without changing any of the inputs above
+  does not invalidate the cache. Delete the task's cache directory manually
+  after changing task logic.
+
 .. note::
 
    **A note on multiprocessing.** ``set_task()`` can spawn worker processes
